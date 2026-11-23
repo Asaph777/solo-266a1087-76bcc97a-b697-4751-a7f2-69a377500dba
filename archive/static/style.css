@@ -120,3 +120,10 @@ details.shot summary { cursor: pointer; padding: 11px 14px; font-size: 13.5px; }
 details.shot summary:hover { background: #faf5ea; }
 details.shot table { margin: 0 0 4px; }
 details.shot table th:first-child, details.shot table td:first-child { padding-left: 16px; }
+
+label.grow { flex: 1; }
+.ok-banner { border-color: #b9d8c4; background: #f1f8f3; }
+.ok-banner p { margin: 0 0 12px; }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+@media (max-width: 760px) { .two-col { grid-template-columns: 1fr; } }
+.col-title { font-size: 14px; margin: 0 0 8px; color: var(--accent); }

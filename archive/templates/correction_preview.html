@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}核对更正 {{ preview.token }} · 胶片档案交档{% endblock %}
+{% block content %}
+<section class="card">
+  <div class="title-row">
+    <div>
+      <h1>清点更正核对结果</h1>
+      <p class="hint">
+        原卷 <a href="{{ url_for('reel_detail', orig_reel=preview.orig_reel) }}">{{ preview.orig_reel }}</a>
+        · 所选档案帧段 <code class="mono">[{{ preview.sel_start }}, {{ preview.sel_end }})</code>
+        · 共 {{ preview.frame_count }} 帧 · 更正单号 <strong>{{ preview.token }}</strong>
+      </p>
+    </div>
+  </div>
+</section>
+
+{% if errors %}
+<div class="errors" role="alert">
+  <strong>暂时无法提交：</strong>
+  <ul>
+    {% for message in errors %}<li>{{ message }}</li>{% endfor %}
+  </ul>
+  <p>请回到档案卷页，按当前映射重新核对清点表。核对期间其他交档不受影响。</p>
+  <p><a href="{{ url_for('reel_detail', orig_reel=preview.orig_reel) }}">返回档案卷页重新核对</a></p>
+</div>
+{% else %}
+<div class="card ok-banner">
+  <p>
+    <strong>核对通过：</strong>清点表恰好铺满所选档案帧段，
+    且该段对应的每个原卷帧都恰好用了一次。确认无误后提交，
+    更正只改所选范围内的落点，卷尾与范围外的索引不变。
+  </p>
+  <form method="post"
+        action="{{ url_for('correction_commit', correction_no=preview.token) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">确认提交更正</button>
+  </form>
+  <p class="hint">提交前仍可继续交档；若所选段的映射在提交前发生变化，系统会要求重新核对。</p>
+</div>
+{% endif %}
+
+<section class="card">
+  <h2>原拷贝清单（留档）→ 清点表新落点</h2>
+  <p class="hint">左侧为所选档案帧段当前的原卷帧对应关系，右侧为清点表声明的新对应关系；两侧帧数总和均为 {{ preview.frame_count }}。</p>
+  <div class="two-col">
+    <div>
+      <h3 class="col-title">当前映射（原拷贝清单）</h3>
+      <table>
+        <thead><tr><th>原卷帧段</th><th>档案帧段</th><th>帧数</th></tr></thead>
+        <tbody>
+          {% for m in preview.old_mapping %}
+          <tr>
+            <td class="mono">[{{ m.orig_start }}, {{ m.orig_end }})</td>
+            <td class="mono">[{{ m.arch_start }}, {{ m.arch_end }})</td>
+            <td class="num">{{ m.frame_count }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <h3 class="col-title">清点表（新落点）</h3>
+      <table>
+        <thead><tr><th>原卷帧段</th><th>档案帧段</th><th>帧数</th></tr></thead>
+        <tbody>
+          {% for m in preview.new_mapping %}
+          <tr>
+            <td class="mono">[{{ m.orig_start }}, {{ m.orig_end }})</td>
+            <td class="mono">[{{ m.arch_start }}, {{ m.arch_end }})</td>
+            <td class="num">{{ m.frame_count }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+{% endblock %}

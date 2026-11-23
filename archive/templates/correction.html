@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}更正 {{ correction.correction_no }} · 胶片档案交档{% endblock %}
+{% block content %}
+{% if message %}
+<section class="card ok-banner">
+  <p><strong>{{ message }}</strong></p>
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="title-row">
+    <div>
+      <h1>更正单号 {{ correction.correction_no }}</h1>
+      <p class="hint">
+        原卷 <a href="{{ url_for('reel_detail', orig_reel=correction.orig_reel) }}">{{ correction.orig_reel }}</a>
+        · 档案帧段 <code class="mono">[{{ correction.arch_start }}, {{ correction.arch_end }})</code>
+        · {{ correction.frame_count }} 帧
+        · 状态：
+        {% if correction.status == 'committed' %}
+          <span class="tag new">已生效</span>
+        {% else %}
+          <span class="tag reuse">待提交</span>
+        {% endif %}
+      </p>
+      <p class="hint">
+        核对时间 {{ correction.created_at }} (UTC)
+        {% if correction.committed_at %}· 生效时间 {{ correction.committed_at }} (UTC){% endif %}
+      </p>
+    </div>
+    <a class="button-link"
+       href="{{ url_for('api_correction', correction_no=correction.correction_no) }}">JSON</a>
+  </div>
+
+  {% if correction.status == 'draft' %}
+  <form method="post"
+        action="{{ url_for('correction_commit', correction_no=correction.correction_no) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">提交该更正</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>原拷贝清单（留档）</h2>
+  <p class="hint">核对时所选档案帧段的原始落点，永久保留；首拷单号始终跟随原卷帧。</p>
+  <table>
+    <thead><tr><th>原卷帧段</th><th>档案帧段</th><th>帧数</th><th>首拷单号</th></tr></thead>
+    <tbody>
+      {% for s in correction.snapshot %}
+      <tr>
+        <td class="mono">[{{ s.orig_start }}, {{ s.orig_end }})</td>
+        <td class="mono">[{{ s.arch_start }}, {{ s.arch_end }})</td>
+        <td class="num">{{ s.frame_count }}</td>
+        <td>
+          {% if s.created_order_no %}
+          <a href="{{ url_for('order_detail', order_no=s.created_order_no) }}">{{ s.created_order_no }}</a>
+          {% else %}—{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>清点表新落点</h2>
+  <table>
+    <thead><tr><th>原卷帧段</th><th>档案帧段</th><th>帧数</th></tr></thead>
+    <tbody>
+      {% for t in correction.targets %}
+      <tr>
+        <td class="mono">[{{ t.orig_start }}, {{ t.orig_end }})</td>
+        <td class="mono">[{{ t.arch_start }}, {{ t.arch_end }})</td>
+        <td class="num">{{ t.frame_count }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% if correction.affected_orders %}
+<section class="card">
+  <h2>取片顺序已重算的单号</h2>
+  <p class="hint">以下单号页与 JSON 接口均按更正后的新落点给出取片顺序。</p>
+  <ul>
+    {% for order_no in correction.affected_orders %}
+    <li><a href="{{ url_for('order_detail', order_no=order_no) }}">{{ order_no }}</a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

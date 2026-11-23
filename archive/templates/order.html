@@ -6,6 +6,14 @@
     <div>
       <h1>单号 {{ order.order_no }}</h1>
       <p class="hint">成片号 {{ order.film_no }} · {{ order.row_count }} 个镜头行 · 交档时间 {{ order.created_at }} (UTC)</p>
+      {% if order.correction_no %}
+      <p class="hint">
+        <span class="tag reuse">取片顺序已经更正</span>
+        本单落点按
+        <a href="{{ url_for('correction_detail', correction_no=order.correction_no) }}">更正 {{ order.correction_no }}</a>
+        的新映射给出；首拷归属仍跟随原卷帧。
+      </p>
+      {% endif %}
     </div>
     <a class="button-link" href="{{ url_for('api_order', order_no=order.order_no) }}">JSON</a>
   </div>

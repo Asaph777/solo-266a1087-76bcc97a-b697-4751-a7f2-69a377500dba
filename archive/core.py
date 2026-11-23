@@ -411,6 +411,11 @@ def submit_order(
 
 def _order_report(conn: sqlite3.Connection, order) -> dict:
     order_id = order["id"]
+    correction = conn.execute(
+        "SELECT c.correction_no FROM corrections c "
+        "WHERE c.id = (SELECT correction_id FROM orders WHERE id = ?)",
+        (order_id,),
+    ).fetchone()
     copies = conn.execute(
         "SELECT orig_reel, orig_start, frame_count, arch_start, is_new "
         "FROM order_copies WHERE order_id = ? "
@@ -455,6 +460,7 @@ def _order_report(conn: sqlite3.Connection, order) -> dict:
         "film_no": order["film_no"],
         "created_at": order["created_at"],
         "row_count": order["row_count"],
+        "correction_no": correction["correction_no"] if correction else None,
         "copies": [
             {
                 "orig_reel": c["orig_reel"],

@@ -36,4 +36,76 @@
     </tbody>
   </table>
 </section>
+
+<section class="card">
+  <h2>清点更正（胶片重拼后修正落点）</h2>
+  <p class="hint">
+    选择一段<strong>连续的已收档案帧</strong>，再上传清点 CSV（表头：
+    <code>原卷起帧,档案起帧,帧数</code>）。清点表必须恰好铺满所选档案帧段，
+    并把该段当前对应的每个原卷帧恰好用一次。先核对、后提交；核对期间可以继续交档，
+    若提交时该段映射已变化，系统会要求重新核对。
+  </p>
+
+  {% if errors %}
+  <div class="errors" role="alert">
+    <strong>清点表未通过核对，档案卷未发生任何改动：</strong>
+    <ul>
+      {% for message in errors %}<li>{{ message }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <form method="post"
+        action="{{ url_for('correction_check', orig_reel=reel.orig_reel) }}"
+        enctype="multipart/form-data" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="inline">
+      <label class="grow">
+        <span>所选档案起帧</span>
+        <input name="arch_start" value="{{ form.arch_start }}" required
+               inputmode="numeric" placeholder="例如 0" autocomplete="off">
+      </label>
+      <label class="grow">
+        <span>帧数</span>
+        <input name="frame_count" value="{{ form.frame_count }}" required
+               inputmode="numeric" placeholder="例如 30" autocomplete="off">
+      </label>
+    </div>
+    <label>
+      <span>清点 CSV</span>
+      <input type="file" name="csv_file" accept=".csv,text/csv" required>
+    </label>
+    <button type="submit">核对清点表</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>更正记录</h2>
+  {% if corrections %}
+  <table>
+    <thead>
+      <tr><th>更正单号</th><th>档案帧段</th><th>帧数</th><th>状态</th><th>时间 (UTC)</th></tr>
+    </thead>
+    <tbody>
+      {% for c in corrections %}
+      <tr>
+        <td><a href="{{ url_for('correction_detail', correction_no=c.correction_no) }}">{{ c.correction_no }}</a></td>
+        <td class="mono">[{{ c.arch_start }}, {{ c.arch_end }})</td>
+        <td class="num">{{ c.frame_count }}</td>
+        <td>
+          {% if c.status == 'committed' %}
+          <span class="tag new">已生效</span>
+          {% else %}
+          <span class="tag reuse">待提交</span>
+          {% endif %}
+        </td>
+        <td class="mono">{{ c.committed_at or c.created_at }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="hint">暂无更正记录。</p>
+  {% endif %}
+</section>
 {% endblock %}

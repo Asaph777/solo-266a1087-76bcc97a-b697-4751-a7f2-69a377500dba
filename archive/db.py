@@ -82,6 +82,60 @@ CREATE TABLE IF NOT EXISTS shot_segments (
 CREATE INDEX IF NOT EXISTS idx_shot_segments_order
     ON shot_segments (order_id, row_index, seg_index);
 
+-- Re-splice corrections (清点更正).  A correction re-maps one contiguous,
+-- already archived frame range of one archive reel.  ``status`` is 'draft'
+-- after the check stage and 'committed' after the mapping is applied.
+-- ``index_fingerprint`` snapshots the reel's coverage index at check time so
+-- the commit can reject a stale manifest.
+CREATE TABLE IF NOT EXISTS corrections (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    correction_no    TEXT    NOT NULL UNIQUE,
+    reel_id          INTEGER NOT NULL REFERENCES reels(id),
+    arch_start       INTEGER NOT NULL CHECK (arch_start >= 0),
+    frame_count      INTEGER NOT NULL CHECK (frame_count > 0),
+    status           TEXT    NOT NULL CHECK (status IN ('draft', 'committed')),
+    index_fingerprint TEXT   NOT NULL,
+    created_at       TEXT    NOT NULL,
+    committed_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_corrections_reel
+    ON corrections (reel_id, id);
+
+-- Snapshot of every coverage-index row a correction touches, taken at check
+-- time.  For drafts these rows are also the immutable "原拷贝清单留档"; for a
+-- committed correction they keep the pre-correction mapping for the audit
+-- trail.  A correction only moves existing frames, so every snapshot row is
+-- contained in the selected archive range.
+CREATE TABLE IF NOT EXISTS correction_segments (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    correction_id    INTEGER NOT NULL REFERENCES corrections(id) ON DELETE CASCADE,
+    orig_start       INTEGER NOT NULL CHECK (orig_start >= 0),
+    frame_count      INTEGER NOT NULL CHECK (frame_count > 0),
+    arch_start       INTEGER NOT NULL CHECK (arch_start >= 0),
+    created_order_id INTEGER REFERENCES orders(id)
+);
+CREATE INDEX IF NOT EXISTS idx_correction_segments_corr
+    ON correction_segments (correction_id, arch_start);
+
+-- The validated count-list rows (the target mapping of a correction).
+-- Kept separately from the pre-correction snapshot so both the original
+-- manifest and the applied manifest stay on record.
+CREATE TABLE IF NOT EXISTS correction_targets (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    correction_id    INTEGER NOT NULL REFERENCES corrections(id) ON DELETE CASCADE,
+    row_index        INTEGER NOT NULL CHECK (row_index > 0),
+    orig_start       INTEGER NOT NULL CHECK (orig_start >= 0),
+    frame_count      INTEGER NOT NULL CHECK (frame_count > 0),
+    arch_start       INTEGER NOT NULL CHECK (arch_start >= 0)
+);
+CREATE INDEX IF NOT EXISTS idx_correction_targets_corr
+    ON correction_targets (correction_id, arch_start);
+
+-- Orders whose retrieval plan was rebuilt by a committed correction.
+-- The correction_id column itself is added by the idempotent migration below
+-- (databases created before this feature lack it); its index is created there
+-- too, so this script stays valid on both old and new databases.
+
 -- Safety net: original frame intervals in one reel may never overlap.
 CREATE TRIGGER IF NOT EXISTS trg_archive_orig_no_overlap
 BEFORE INSERT ON archive_segments
@@ -123,6 +177,28 @@ END;
 """
 
 
+MIGRATIONS = (
+    # (table, column definition) — applied once, tolerated on older SQLite
+    # versions that cannot wrap ALTER TABLE inside the main DDL script.
+    (
+        "orders",
+        "ALTER TABLE orders ADD COLUMN correction_id INTEGER "
+        "REFERENCES corrections(id)",
+    ),
+)
+
+# DDL that depends on a migrated column and therefore cannot live in the
+# CREATE-only SCHEMA script above.
+POST_MIGRATION_DDL = (
+    "CREATE INDEX IF NOT EXISTS idx_orders_correction "
+    "ON orders (correction_id)",
+)
+
+
+def _column_names(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
 def connect(db_path: str | Path) -> sqlite3.Connection:
     """Open a connection configured for concurrent, explicit transactions."""
     conn = sqlite3.connect(str(db_path), timeout=30.0, isolation_level=None)
@@ -148,6 +224,13 @@ def init_db(db_path: str | Path) -> None:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = NORMAL")
             conn.executescript(SCHEMA)
+            for table, ddl in MIGRATIONS:
+                # Newer schema versions create the column straight away; only
+                # databases initialised by an older release need the migration.
+                if "correction_id" not in _column_names(conn, table):
+                    conn.execute(ddl)
+            for ddl in POST_MIGRATION_DDL:
+                conn.execute(ddl)
             return
         except sqlite3.OperationalError as exc:  # pragma: no cover - timing
             last_error = exc

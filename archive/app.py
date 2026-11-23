@@ -27,6 +27,14 @@ from .core import (
     reel_state,
     submit_order,
 )
+from .corrections import (
+    StaleCorrectionError,
+    check_correction,
+    commit_correction,
+    get_correction,
+    list_corrections,
+)
+from .count_csv import parse_count_csv
 from .csv_import import parse_edit_csv_checked
 from .db import init_db
 
@@ -174,7 +182,157 @@ def create_app(config: dict | None = None) -> Flask:
         state = reel_state(db_path(), orig_reel)
         if state is None:
             return render_template("not_found.html", order_no=orig_reel), 404
-        return render_template("reel.html", reel=state)
+        return render_template(
+            "reel.html",
+            reel=state,
+            corrections=list_corrections(db_path(), orig_reel, limit=20),
+            form={"arch_start": "", "frame_count": ""},
+            errors=[],
+        )
+
+    def _parse_selection(form) -> tuple[int | None, int | None, list[str]]:
+        errors: list[str] = []
+        arch_start = frame_count = None
+        try:
+            arch_start = int(form.get("arch_start", "").strip())
+            if arch_start < 0:
+                errors.append("档案起帧不能为负数")
+        except (TypeError, ValueError):
+            errors.append("档案起帧必须是非负整数")
+        try:
+            frame_count = int(form.get("frame_count", "").strip())
+            if frame_count <= 0:
+                errors.append("帧数必须大于 0")
+        except (TypeError, ValueError):
+            errors.append("帧数必须是正整数")
+        return arch_start, frame_count, errors
+
+    @app.post("/reels/<path:orig_reel>/corrections/check")
+    def correction_check(orig_reel: str):
+        check_csrf()
+        if reel_state(db_path(), orig_reel) is None:
+            return render_template("not_found.html", order_no=orig_reel), 404
+        arch_start, frame_count, errors = _parse_selection(request.form)
+        upload = request.files.get("csv_file")
+        rows = []
+        if upload is None or not upload.filename:
+            errors.append("请选择要上传的清点 CSV 文件")
+        else:
+            data = upload.read()
+            if not data:
+                errors.append("上传的 CSV 文件为空")
+            else:
+                try:
+                    rows = parse_count_csv(data)
+                except SubmissionError as exc:
+                    errors.extend(exc.messages)
+        if errors:
+            return (
+                render_template(
+                    "reel.html",
+                    reel=reel_state(db_path(), orig_reel),
+                    corrections=list_corrections(
+                        db_path(), orig_reel, limit=20
+                    ),
+                    form={
+                        "arch_start": request.form.get("arch_start", ""),
+                        "frame_count": request.form.get("frame_count", ""),
+                    },
+                    errors=errors,
+                ),
+                400,
+            )
+        try:
+            preview = check_correction(
+                db_path(), orig_reel, arch_start, frame_count, rows
+            )
+        except SubmissionError as exc:
+            return (
+                render_template(
+                    "reel.html",
+                    reel=reel_state(db_path(), orig_reel),
+                    corrections=list_corrections(
+                        db_path(), orig_reel, limit=20
+                    ),
+                    form={
+                        "arch_start": request.form.get("arch_start", ""),
+                        "frame_count": request.form.get("frame_count", ""),
+                    },
+                    errors=exc.messages,
+                ),
+                400,
+            )
+        return render_template(
+            "correction_preview.html",
+            reel=reel_state(db_path(), orig_reel),
+            preview=preview,
+            errors=[],
+        )
+
+    @app.post("/corrections/<path:correction_no>/commit")
+    def correction_commit(correction_no: str):
+        check_csrf()
+        try:
+            report = commit_correction(db_path(), correction_no)
+        except StaleCorrectionError as exc:
+            preview = get_correction(db_path(), correction_no)
+            status = 409
+            if preview is None:
+                return (
+                    render_template(
+                        "error.html", message=exc.messages[0]
+                    ),
+                    409,
+                )
+            return (
+                render_template(
+                    "correction_preview.html",
+                    reel=reel_state(db_path(), preview["orig_reel"]),
+                    preview={
+                        "token": preview["correction_no"],
+                        "orig_reel": preview["orig_reel"],
+                        "sel_start": preview["arch_start"],
+                        "sel_end": preview["arch_end"],
+                        "frame_count": preview["frame_count"],
+                        "old_mapping": preview["snapshot"],
+                        "new_mapping": preview["targets"],
+                    },
+                    errors=exc.messages,
+                ),
+                status,
+            )
+        except SubmissionError as exc:
+            return render_template("error.html", message=exc.messages[0]), 400
+        flash_message = (
+            f"更正 {report['correction_no']} 已生效，"
+            f"重算了 {len(report['affected_orders'])} 个单号的取片顺序"
+        )
+        session["flash"] = flash_message
+        return redirect(
+            url_for(
+                "correction_detail", correction_no=report["correction_no"]
+            )
+        )
+
+    @app.get("/corrections/<path:correction_no>")
+    def correction_detail(correction_no: str):
+        report = get_correction(db_path(), correction_no)
+        if report is None:
+            return (
+                render_template("not_found.html", order_no=correction_no),
+                404,
+            )
+        message = session.pop("flash", None)
+        return render_template(
+            "correction.html", correction=report, message=message
+        )
+
+    @app.get("/api/corrections/<path:correction_no>")
+    def api_correction(correction_no: str):
+        report = get_correction(db_path(), correction_no)
+        if report is None:
+            return jsonify({"error": "not found"}), 404
+        return jsonify(report)
 
     @app.get("/api/orders/<path:order_no>")
     def api_order(order_no: str):
